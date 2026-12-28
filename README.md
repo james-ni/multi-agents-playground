@@ -2,7 +2,8 @@
 
 Three Python 3.15 apps use Google ADK and DeepSeek Flash. The playground
 plans each turn, selects at most one specialist or API group, then synthesizes
-the answer. The meeting time finder and DummyJSON tools run inside the playground. The weather and
+the answer. The meeting time finder and DummyJSON tools run inside the
+playground. It connects to Microsoft Learn as an MCP client. The weather and
 currency advisers run as separate local services.
 
 ## Run locally
@@ -21,7 +22,7 @@ model requests. Specialists make additional calls to interpret requests
 and explain tool results.
 
 Run each command in a separate terminal from the repository root.
-For meeting times, DummyJSON and general questions, run only the playground.
+For meeting times, DummyJSON, Microsoft Learn and general questions, run only the playground.
 
 ```sh
 uv run --env-file playground/.env uvicorn weather_adviser.server:app --port 8001
@@ -74,8 +75,9 @@ both local dates and times. Public holidays, calendars and bookings are excluded
 
 The planner sees each registered group's name and description alongside the
 specialists. For an API request it sets the group name in `plan.route` and
-restates the question. Only then does the executor load that group's OpenAPI
-specification. A tool selector sees its GET operations and parameter schemas
+restates the question. Only then does the executor load the OpenAPI
+specification or discover tools on the selected MCP server.
+A tool selector sees the approved operations and parameter schemas
 and chooses one operation or asks for clarification. Python validates the
 selection before making a request. The selection stays in invocation-scoped
 state (`temp:selection`). The synthesizer receives `execution_result`.
@@ -83,14 +85,12 @@ state (`temp:selection`). The synthesizer receives `execution_result`.
 An API lookup normally uses three model requests for planning, tool selection
 and synthesis. General questions still use two.
 
-To add a group, put a trusted OpenAPI YAML file in `playground/tools` with a
-default server URL, descriptive GET operations and unique operation IDs.
+To add an OpenAPI group, put a trusted OpenAPI YAML file in `playground/tools` with
+descriptive GET operations and unique operation IDs.
 Register an entry in [API_GROUPS](playground/tools/registry.py) with a
-description, spec path and base URL environment variable, then restart the
+description, spec path and base URL, then restart the
 playground. Choose a route name distinct from other groups, specialists,
-`direct_knowledge` and `clarify`. Remote servers require HTTPS. Local HTTP is
-limited to `127.0.0.1` or `localhost` with an explicit port and the `/api/v1`
-base path.
+`direct_knowledge` and `clarify`. All OpenAPI groups require HTTPS.
 
 **All registered GET operations are available to the selector.** Their full JSON
 results go to DeepSeek for synthesis. Only register data safe to share.
@@ -100,8 +100,7 @@ results go to DeepSeek for synthesis. Only register data safe to share.
 The [products](https://dummyjson.com/docs/products) and
 [carts](https://dummyjson.com/docs/carts) groups use public sample data.
 They need internet access and no additional API key or local service.
-Both default to `https://dummyjson.com`. To use a compatible server, set
-`DUMMYJSON_API_BASE_URL` in `playground/.env`.
+Both use `https://dummyjson.com`, defined once in [the registry](playground/tools/registry.py).
 
 Try these requests in the playground. Inspect `plan.route` and `execution_result`
 in ADK Web to see the group switch.
@@ -118,6 +117,33 @@ in ADK Web to see the group switch.
 List and search requests default to five results and allow up to ten per page.
 Use `skip` to move past earlier results. Product search terms go to DummyJSON,
 so avoid entering sensitive information.
+
+## Microsoft Learn via remote MCP
+
+The [Microsoft Learn MCP server](https://learn.microsoft.com/en-us/training/support/mcp-developer-reference)
+is hosted by Microsoft. It requires internet access and no Microsoft API key
+or local server. Try these requests and inspect the `microsoft_learn` route
+and `execution_result` in ADK Web.
+
+| Request | Expected tool |
+| --- | --- |
+| Find Microsoft Learn documentation on Azure Functions managed identities | `microsoft_docs_search` |
+| Find a Python code sample on Microsoft Learn for uploading an Azure blob | `microsoft_code_sample_search` |
+| Read https://learn.microsoft.com/en-us/azure/azure-functions/functions-overview and summarize it | `microsoft_docs_fetch` |
+
+For each selected turn, ADK connects to `https://learn.microsoft.com/api/mcp`
+over Streamable HTTP. The selector sees only approved tools returned by discovery.
+The playground validates arguments against the discovered schema, calls at most
+one tool and closes the connection even on clarification or failure. A search
+and a follow-up page fetch require separate turns.
+
+To add another public domain server, register an `McpGroup` in
+[API_GROUPS](playground/tools/registry.py) with a distinct route, description,
+trusted HTTPS endpoint and reviewed read-only tool names. Restart the playground.
+New server tools remain hidden until approved. The domain team owns the tool
+implementations and schemas. This example does not configure authentication.
+Tool arguments go to the remote server and results go to DeepSeek. Use public
+queries and URLs only.
 
 ## Discovery and data sources
 
@@ -147,5 +173,5 @@ These unauthenticated services are intended for local use only.
 uv run python -m unittest discover -s tests
 ```
 
-Tests mock DeepSeek, DummyJSON, Open-Meteo and Frankfurter. A2A integration tests start
+Tests mock DeepSeek, Microsoft Learn MCP, DummyJSON, Open-Meteo and Frankfurter. A2A integration tests start
 temporary loopback HTTP servers. No credentials or running apps are needed.

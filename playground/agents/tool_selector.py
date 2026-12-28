@@ -5,6 +5,8 @@ import jsonschema
 import yaml
 from google.adk.agents import LlmAgent
 from google.adk.models.lite_llm import LiteLlm
+from google.adk.tools.tool_context import ToolContext
+from mcp import MCPError
 from pydantic import BaseModel, ConfigDict
 
 
@@ -41,22 +43,28 @@ tool_selector = LlmAgent(
 
 async def execute_api(ctx, group):
     try:
-        tools, operations = await group.load()
-        if not tools:
-            return ""
-        ctx.session.state["temp:operations"] = operations
-        selection = None
-        # Keep selector messages out of conversation history on later turns.
-        async for event in tool_selector.run_async(ctx):
-            if event.error_code:
+        async with group.load() as (tools, operations):
+            if not tools:
                 return ""
-            if "temp:selection" in event.actions.state_delta:
-                selection = event.actions.state_delta["temp:selection"]
-        if not selection:
-            return ""
-        ctx.session.state["temp:selection"] = selection
-        return await group.execute(tools, operations, selection)
+            ctx.session.state["temp:operations"] = operations
+            selection = None
+            # Keep selector messages out of conversation history on later turns.
+            async for event in tool_selector.run_async(ctx):
+                if event.error_code:
+                    return ""
+                if "temp:selection" in event.actions.state_delta:
+                    selection = event.actions.state_delta["temp:selection"]
+            if not selection:
+                return ""
+            ctx.session.state["temp:selection"] = selection
+            if selection.get("clarification"):
+                return selection["clarification"]
+            operation = selection["operation"]
+            params = selection["parameters"]
+            jsonschema.validate(params, operations[operation]["parameters"])
+            return await group.execute(tools[operation], params, ToolContext(ctx))
     except (
+        MCPError,
         httpx.HTTPError,
         jsonschema.ValidationError,
         jsonschema.SchemaError,

@@ -1,7 +1,5 @@
 openapi: 3.0.3
 info: {title: DummyJSON products, version: "1"}
-servers:
-  - url: https://dummyjson.com
 paths:
   /products:
     get:

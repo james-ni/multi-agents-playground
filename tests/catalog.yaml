@@ -1,7 +1,5 @@
 openapi: 3.0.3
 info: {title: Test catalog, version: "1"}
-servers:
-  - url: http://127.0.0.1:8765/api/v1
 paths:
   /catalog:
     get:

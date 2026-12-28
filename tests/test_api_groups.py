@@ -1,8 +1,11 @@
 import json
 import os
+import socket
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
 
@@ -13,18 +16,22 @@ from google.genai import types
 from litellm import ModelResponse
 
 from playground.agent import root_agent
+from playground.agents.tool_selector import execute_api
 from playground.tools.registry import API_GROUPS, ApiGroup
 
 
 class ApiGroupTest(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.requests = []
+        self.mcp = self.enterContext(
+            patch("playground.tools.registry.McpToolset", autospec=True)
+        ).return_value
         self.enterContext(
             patch.dict("playground.specialists.SPECIALIST_ENDPOINTS", {}, clear=True)
         )
-        self.enterContext(
-            patch.dict(os.environ, DUMMYJSON_API_BASE_URL="http://127.0.0.1:8765/api/v1")
-        )
+        # ADK resolves and pins the IP before the mock transport sees the request.
+        address = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
+        self.enterContext(patch("socket.getaddrinfo", return_value=[address]))
         client = httpx.AsyncClient
         self.enterContext(
             patch(
@@ -42,8 +49,9 @@ class ApiGroupTest(IsolatedAsyncioTestCase):
     def respond(self, request):
         self.requests.append(request)
         self.assertEqual(request.method, "GET")
-        self.assertEqual(request.url.host, "127.0.0.1")
-        if request.url.path == "/api/v1/products/999":
+        self.assertEqual(request.url.scheme, "https")
+        self.assertEqual(request.headers["Host"], "dummyjson.com")
+        if request.url.path == "/products/999":
             return httpx.Response(503, json={"error": "PRIVATE_ERROR"})
         return httpx.Response(200, json={"title": "SAMPLE_RESULT"})
 
@@ -96,8 +104,11 @@ class ApiGroupTest(IsolatedAsyncioTestCase):
             ("products", "list_products", {}, "/products", {"limit": "5"}),
             ("products", "get_product", {"id": 78}, "/products/78", {}),
             (
-                "products", "search_products", {"q": "laptop", "limit": 2, "skip": 1},
-                "/products/search", {"q": "laptop", "limit": "2", "skip": "1"},
+                "products",
+                "search_products",
+                {"q": "laptop", "limit": 2, "skip": 1},
+                "/products/search",
+                {"q": "laptop", "limit": "2", "skip": "1"},
             ),
             ("carts", "list_carts", {}, "/carts", {"limit": "5"}),
             ("carts", "get_cart", {"id": 1}, "/carts/1", {}),
@@ -111,9 +122,94 @@ class ApiGroupTest(IsolatedAsyncioTestCase):
                 self.assertIn(operation, self.selector_prompt)
                 other = "list_carts" if route == "products" else "list_products"
                 self.assertNotIn(other, self.selector_prompt)
-                self.assertEqual(self.requests[-1].url.path, "/api/v1" + path)
+                self.assertEqual(self.requests[-1].url.path, path)
                 self.assertEqual(dict(self.requests[-1].url.params), query)
         self.assertEqual(len(self.requests), 6)
+        self.mcp.get_tools.assert_not_awaited()
+
+    def learn_tool(self, name):
+        tool = SimpleNamespace(
+            name=name,
+            description="Find Microsoft Learn content",
+            raw_mcp_tool=SimpleNamespace(
+                input_schema={
+                    "type": "object",
+                    "properties": {"query": {"type": "string"}},
+                    "required": ["query"],
+                }
+            ),
+            run_async=AsyncMock(),
+        )
+        self.mcp.get_tools.return_value = [tool, SimpleNamespace(name="delete_docs")]
+        return tool
+
+    async def test_learn_search(self):
+        source = "https://learn.microsoft.com/azure/"
+        for operation, response, expected in (
+            (
+                "microsoft_docs_search",
+                {"structuredContent": {"url": source}},
+                json.dumps({"url": source}),
+            ),
+            (
+                "microsoft_code_sample_search",
+                {"content": [{"type": "text", "text": source}]},
+                source,
+            ),
+        ):
+            tool = self.learn_tool(operation)
+            tool.run_async.return_value = {**response, "_meta": "PRIVATE"}
+            result = await self.turn(
+                "Find Azure examples",
+                {"operation": operation, "query": "Azure"},
+                "microsoft_learn",
+            )
+            self.assertEqual(result, expected)
+            self.assertIn("microsoft_learn", self.planner_prompt)
+            self.assertNotIn(operation, self.planner_prompt)
+            self.assertIn(operation, self.selector_prompt)
+            self.assertNotIn("delete_docs", self.selector_prompt)
+            tool.run_async.assert_awaited_once()
+            self.assertEqual(
+                tool.run_async.call_args.kwargs["args"], {"query": "Azure"}
+            )
+        self.assertEqual(self.mcp.close.await_count, 2)
+
+    async def test_learn_rejects_invalid_calls_and_clarifies(self):
+        tool = self.learn_tool("microsoft_code_sample_search")
+        for command in (
+            {"operation": "delete_docs", "query": "Azure"},
+            {"operation": tool.name},
+            {"operation": tool.name, "query": 42},
+            {"operation": tool.name, "query": "Azure", "extra": True},
+        ):
+            result = await self.turn("Find samples", command, "microsoft_learn")
+            self.assertIn("Could not complete", result)
+        result = await self.turn(
+            "Find samples", {"clarification": "Which SDK?"}, "microsoft_learn"
+        )
+        self.assertEqual(result, "Which SDK?")
+        tool.run_async.assert_not_awaited()
+        self.assertEqual(self.mcp.close.await_count, 5)
+
+    async def test_learn_failure_is_isolated(self):
+        tool = self.learn_tool("microsoft_docs_search")
+        tool.run_async.return_value = {
+            "isError": True,
+            "content": [{"type": "text", "text": "PRIVATE"}],
+        }
+        result = await self.turn(
+            "Find docs", {"operation": tool.name, "query": "Azure"}, "microsoft_learn"
+        )
+        self.assertIn("Could not complete", result)
+        self.assertNotIn("PRIVATE", result)
+        self.mcp.get_tools.side_effect = TimeoutError("PRIVATE")
+        result = await execute_api(None, API_GROUPS["microsoft_learn"])
+        self.assertIn("Could not complete", result)
+        self.assertNotIn("PRIVATE", result)
+        self.assertEqual(self.mcp.close.await_count, 2)
+        result = await self.turn("List products", {"operation": "list_products"})
+        self.assertIn("SAMPLE_RESULT", result)
 
     async def test_rejects_writes_and_invalid_lookups(self):
         for command in (
@@ -131,10 +227,12 @@ class ApiGroupTest(IsolatedAsyncioTestCase):
 
     async def test_excludes_non_get_operations(self):
         catalog = ApiGroup(
-            "Find vendors", Path(__file__).with_name("catalog.yaml"), "CATALOG_URL"
+            "Find vendors",
+            Path(__file__).with_name("catalog.yaml"),
+            "https://example.org",
         )
-        _, operations = await catalog.load()
-        self.assertEqual(set(operations), {"list_vendors"})
+        async with catalog.load() as (_, operations):
+            self.assertEqual(set(operations), {"list_vendors"})
 
     async def test_clarification(self):
         question = "Which cart ID?"
@@ -148,10 +246,10 @@ class ApiGroupTest(IsolatedAsyncioTestCase):
         self.assertIn("Could not complete", result)
         self.assertNotIn("PRIVATE_ERROR", result)
 
-    async def test_rejects_insecure_remote_endpoint(self):
-        with (
-            patch.dict(os.environ, DUMMYJSON_API_BASE_URL="http://example.org"),
-            self.assertRaises(ValueError),
-        ):
-            await API_GROUPS["products"].load()
+    async def test_rejects_http_endpoints(self):
+        for url in ("http://example.org", "http://localhost:8765/api/v1"):
+            group = replace(API_GROUPS["products"], base_url=url)
+            with self.assertRaises(ValueError):
+                async with group.load():
+                    self.fail("Accepted insecure endpoint")
         self.assertFalse(self.requests)
