@@ -6,7 +6,9 @@ from google.protobuf.json_format import ParseError
 
 from .agents.meeting_time_finder import meeting_time_finder
 
-INTERNAL_SPECIALISTS = {meeting_time_finder.name: meeting_time_finder}
+INTERNAL_SPECIALISTS = {
+    meeting_time_finder.name: meeting_time_finder,
+}
 
 SPECIALIST_ENDPOINTS = {
     "weather_adviser": "http://127.0.0.1:8001",

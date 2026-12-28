@@ -1,0 +1,76 @@
+openapi: 3.0.3
+info: {title: Money Pilot Accounts, version: "1"}
+servers:
+  - url: http://127.0.0.1:8765/api/v1
+paths:
+  /accounts:
+    get:
+      operationId: list_accounts
+      description: List all accounts in ID order, including their opening details.
+      responses:
+        "200":
+          description: Accounts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accounts]
+                properties:
+                  accounts:
+                    type: array
+                    items: {$ref: "#/components/schemas/Account"}
+  /accounts/balances:
+    get:
+      operationId: get_account_balances
+      description: Get derived balances and movements in cents per account and currency.
+      responses:
+        "200":
+          description: Balances
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [balances]
+                properties:
+                  balances:
+                    type: array
+                    items:
+                      type: object
+                      required: [account_id, currency, opening_balance_cents, movement_cents, balance_cents]
+                      properties:
+                        account_id: {type: integer, minimum: 1}
+                        currency: {type: string}
+                        opening_balance_cents: {type: integer, format: int64}
+                        movement_cents: {type: integer, format: int64}
+                        balance_cents: {type: integer, format: int64}
+  /accounts/{id}:
+    get:
+      operationId: get_account
+      description: Get one account by its positive numeric ID.
+      parameters:
+        - {$ref: "#/components/parameters/AccountId"}
+      responses:
+        "200": {$ref: "#/components/responses/Account"}
+components:
+  parameters:
+    AccountId:
+      name: id
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1}
+  responses:
+    Account:
+      description: Account details
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Account"}
+  schemas:
+    Account:
+      type: object
+      required: [id, name, currency, opening_date, opening_balance_cents]
+      properties:
+        id: {type: integer, minimum: 1}
+        name: {type: string, minLength: 1}
+        currency: {type: string, pattern: "^[A-Z]{3}$"}
+        opening_date: {type: string, format: date}
+        opening_balance_cents: {type: integer, format: int64}

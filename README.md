@@ -2,7 +2,7 @@
 
 Three Python 3.15 apps use Google ADK and DeepSeek Flash. The playground
 plans each turn, selects at most one specialist, then synthesizes
-the answer. The meeting time finder runs inside the playground. The weather and
+the answer. The meeting time finder and Money Pilot tools run inside the playground. The weather and
 currency advisers run as separate local services.
 
 ## Run locally
@@ -70,6 +70,30 @@ both cities. Dates use the first city's calendar. Without a date, the search
 covers today and the next six days, skipping elapsed time. The result shows
 both local dates and times. Public holidays, calendars and bookings are excluded.
 
+## Money Pilot accounts
+
+Start Money Pilot separately. The playground uses `http://127.0.0.1:8765/api/v1`
+by default. Set `ACCOUNT_API_BASE_URL` in `playground/.env` to override it.
+Use a separate test database for experiments. The local server has no
+authentication, so keep both apps on loopback.
+
+Choose **playground** in ADK Web or run `uv run adk run playground`. Try these
+requests individually.
+
+| Request | Behaviour |
+| --- | --- |
+| List my Money Pilot accounts | Show account IDs and opening details |
+| Show account 7 | Look up the numeric ID |
+| Show my account balances | Show the derived amount for each account and currency |
+Money Pilot access is read-only. The planner selects an operation and parameters.
+Python validates them and calls one or more of the three GET tools generated
+from [accounts.yaml](playground/tools/accounts.yaml). All responses go through
+the synthesizer.
+
+**Account data goes to DeepSeek.** The synthesizer receives the current account
+result. Responses can appear in later model prompts and persist in ADK session
+history on disk. Use sample accounts when testing.
+
 ## Discovery and data sources
 
 On each turn the playground concurrently fetches the [weather card](http://127.0.0.1:8001/.well-known/agent-card.json)
@@ -98,5 +122,5 @@ These unauthenticated services are intended for local use only.
 uv run python -m unittest discover -s tests
 ```
 
-Tests mock DeepSeek, Open-Meteo and Frankfurter. A2A integration tests start
+Tests mock DeepSeek, Money Pilot, Open-Meteo and Frankfurter. A2A integration tests start
 temporary loopback HTTP servers. No credentials or running apps are needed.

@@ -916,6 +916,7 @@ dependencies = [
     { name = "httpx" },
     { name = "litellm" },
     { name = "pydantic" },
+    { name = "pyyaml" },
     { name = "uvicorn" },
 ]
 
@@ -926,6 +927,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "litellm", specifier = ">=1.84" },
     { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pyyaml", specifier = ">=6.0.5" },
     { name = "uvicorn", specifier = ">=0.58.0" },
 ]
 

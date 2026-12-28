@@ -5,6 +5,7 @@ from google.adk.events import Event, EventActions
 from google.genai import types
 
 from ..specialists import INTERNAL_SPECIALISTS
+from ..tools.accounts import execute_account
 
 
 def specialist_request(ctx, agent_name, convert):
@@ -15,7 +16,8 @@ def specialist_request(ctx, agent_name, convert):
 
 class Executor(BaseAgent):
     async def _run_async_impl(self, ctx):
-        route = ctx.session.state["plan"]["route"]
+        plan = ctx.session.state["plan"]
+        route = plan["route"]
         agent = INTERNAL_SPECIALISTS.get(route)
         card = ctx.session.state["temp:cards"].get(route)
         if card:
@@ -27,7 +29,9 @@ class Executor(BaseAgent):
             )
 
         result = ""
-        if agent:
+        if route == "money_pilot":
+            result = await execute_account(plan)
+        elif agent:
             try:
                 async for event in agent.run_async(ctx):
                     if event.error_code:
