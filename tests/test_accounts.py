@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
@@ -12,7 +13,7 @@ from google.genai import types
 from litellm import ModelResponse
 
 from playground.agent import root_agent
-from playground.tools.accounts import account_tools
+from playground.tools.registry import API_GROUPS, ApiGroup
 
 
 class AccountTest(IsolatedAsyncioTestCase):
@@ -49,6 +50,11 @@ class AccountTest(IsolatedAsyncioTestCase):
         self.requests.append(request)
         self.assertEqual(request.method, "GET")
         path = request.url.path
+        if path == "/api/v1/catalog":
+            self.assertEqual(dict(request.url.params), {"name": "Test", "limit": "2"})
+            return httpx.Response(200, json=[{"vendor": "Test"}])
+        if path == "/api/v1/products":
+            return httpx.Response(503, json={"error": "PRIVATE_ERROR"})
         if path == "/api/v1/accounts/balances":
             return httpx.Response(
                 200,
@@ -63,15 +69,14 @@ class AccountTest(IsolatedAsyncioTestCase):
         self.assertEqual(path, "/api/v1/accounts/7")
         return httpx.Response(200, json=self.account)
 
-    async def turn(self, text, command):
-        plan = {
-            "intent": "test",
-            "question": text,
-            "route": "money_pilot",
-            "operation": command["operation"],
-            "parameters": {k: v for k, v in command.items() if k != "operation"},
-        }
-        replies = [json.dumps(plan), "Synthesized answer"]
+    async def turn(self, text, command, route="accounts"):
+        plan = {"intent": "test", "question": text, "route": route}
+        if "operation" in command:
+            command = {
+                "operation": command["operation"],
+                "parameters": {k: v for k, v in command.items() if k != "operation"},
+            }
+        replies = [json.dumps(plan), json.dumps(command), "Synthesized answer"]
         responses = [
             ModelResponse(
                 choices=[{"message": {"role": "assistant", "content": value}}]
@@ -92,6 +97,12 @@ class AccountTest(IsolatedAsyncioTestCase):
                 )
             ]
         self.assertEqual(complete.call_count, len(replies))
+        planner, selector, _ = complete.call_args_list
+        self.planner_prompt = planner.kwargs["messages"][0]["content"]
+        self.selector_prompt = json.dumps(selector.kwargs["messages"])
+        self.assertNotIn("PRIVATE_ACCOUNT", self.selector_prompt)
+        self.assertIn(text, self.selector_prompt)
+        self.assertNotIn("get_account_balances", self.planner_prompt)
         self.assertEqual(events[-1].author, "synthesizer")
         self.assertEqual(events[-2].author, "executor")
         result = events[-2].actions.state_delta["execution_result"]
@@ -103,15 +114,6 @@ class AccountTest(IsolatedAsyncioTestCase):
         return result
 
     async def test_reads_reach_synthesizer(self):
-        tools = await account_tools().get_tools()
-        self.assertEqual(
-            {t.name for t in tools},
-            {
-                "list_accounts",
-                "get_account",
-                "get_account_balances",
-            },
-        )
         self.assertIn(
             "PRIVATE_ACCOUNT",
             await self.turn("list accounts", {"operation": "list_accounts"}),
@@ -131,6 +133,71 @@ class AccountTest(IsolatedAsyncioTestCase):
             {"operation": "update_account", "id": 7},
             {"operation": "delete_account", "id": 7},
             {"operation": "get_account", "id": -1},
+            {"operation": "get_account", "id": "7"},
+            {"operation": "get_account"},
+            {"operation": "list_accounts", "id": 7},
         ):
             self.assertIn("Could not complete", await self.turn("invalid", command))
         self.assertFalse(self.requests)
+
+    async def test_group_isolation_and_default_json(self):
+        catalog = ApiGroup(
+            "Find vendors and products",
+            Path(__file__).with_name("catalog.yaml"),
+            "ACCOUNT_API_BASE_URL",
+        )
+        self.enterContext(patch.dict(API_GROUPS, catalog=catalog))
+        await self.turn("list accounts", {"operation": "list_accounts"})
+        self.assertIn(catalog.description, self.planner_prompt)
+        self.assertNotIn("list_products", self.planner_prompt)
+        self.assertNotIn("list_products", self.selector_prompt)
+        self.assertIn("get_account_balances", self.selector_prompt)
+
+        result = await self.turn(
+            "two vendors",
+            {"operation": "list_accounts", "limit": 2, "name": "Test"},
+            "catalog",
+        )
+        self.assertEqual(json.loads(result), [{"vendor": "Test"}])
+        self.assertIn("list_products", self.selector_prompt)
+        self.assertNotIn("get_account_balances", self.selector_prompt)
+        self.assertNotIn("add_vendor", self.selector_prompt)
+        for command in (
+            {"operation": "add_vendor"},
+            {"operation": "get_account", "id": 7},
+            {"operation": "list_accounts", "limit": 11},
+        ):
+            self.assertIn(
+                "Could not complete", await self.turn("invalid", command, "catalog")
+            )
+        self.assertEqual(len(self.requests), 2)
+        result = await self.turn("products", {"operation": "list_products"}, "catalog")
+        self.assertIn("Could not complete", result)
+        self.assertNotIn("PRIVATE_ERROR", result)
+
+    async def test_local_filters_and_clarification(self):
+        result = await self.turn(
+            "filtered balances", {"operation": "get_account_balances", "name": "other"}
+        )
+        self.assertEqual(result, "No matching balance found.")
+        self.assertIn("Exact account name", self.selector_prompt)
+        self.assertFalse(any(request.url.query for request in self.requests))
+        question = "Which account ID?"
+        self.assertEqual(
+            await self.turn("show account", {"clarification": question}), question
+        )
+        self.assertEqual(len(self.requests), 2)
+
+    async def test_rejects_insecure_remote_endpoint(self):
+        with (
+            patch.dict(os.environ, ACCOUNT_API_BASE_URL="http://example.org/api/v1"),
+            self.assertRaises(ValueError),
+        ):
+            await API_GROUPS["accounts"].load()
+        self.assertFalse(self.requests)
+
+    async def test_mismatched_account_is_not_returned(self):
+        self.account["id"] = 8
+        result = await self.turn("account 7", {"operation": "get_account", "id": 7})
+        self.assertIn("Could not complete", result)
+        self.assertNotIn("PRIVATE_ACCOUNT", result)

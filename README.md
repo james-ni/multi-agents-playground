@@ -1,7 +1,7 @@
 # Multi-agent playground
 
 Three Python 3.15 apps use Google ADK and DeepSeek Flash. The playground
-plans each turn, selects at most one specialist, then synthesizes
+plans each turn, selects at most one specialist or API group, then synthesizes
 the answer. The meeting time finder and Money Pilot tools run inside the playground. The weather and
 currency advisers run as separate local services.
 
@@ -70,6 +70,41 @@ both cities. Dates use the first city's calendar. Without a date, the search
 covers today and the next six days, skipping elapsed time. The result shows
 both local dates and times. Public holidays, calendars and bookings are excluded.
 
+## Read-only API groups
+
+The planner sees each registered group's name and description alongside the
+specialists. For an API request it sets the group name in `plan.route` and
+restates the question. Only then does the executor load that group's OpenAPI
+specification. A tool selector sees its GET operations and parameter schemas
+and chooses one operation or asks for clarification. Python validates the
+selection before making a request. The selection stays in invocation-scoped
+state (`temp:selection`). The synthesizer receives `execution_result`.
+
+An API lookup normally uses three model requests for planning, tool selection
+and synthesis. General questions still use two.
+
+To add a group, put a trusted OpenAPI YAML file in `playground/tools` with a
+default server URL, descriptive GET operations and unique operation IDs.
+Register an entry in [API_GROUPS](playground/tools/registry.py) and restart
+the playground. For example, a future transactions group could share the
+Money Pilot endpoint setting.
+
+```python
+"transactions": ApiGroup(
+    description="Search personal income, expenses and transaction history.",
+    spec_path=Path(__file__).with_name("transactions.yaml"),
+    url_env="ACCOUNT_API_BASE_URL",
+),
+```
+
+Choose a route name distinct from other groups, specialists, `direct_knowledge`
+and `clarify`. Remote servers require HTTPS. Local HTTP is limited to
+`127.0.0.1` or `localhost` with an explicit port and the `/api/v1` base path.
+
+**All registered GET operations are available to the selector.** By default,
+their full JSON results go to DeepSeek for synthesis. Only register data safe
+to share, or supply a group formatter to limit the returned fields.
+
 ## Money Pilot accounts
 
 Start Money Pilot separately. The playground uses `http://127.0.0.1:8765/api/v1`
@@ -85,10 +120,10 @@ requests individually.
 | List my Money Pilot accounts | Show account IDs and opening details |
 | Show account 7 | Look up the numeric ID |
 | Show my account balances | Show the derived amount for each account and currency |
-Money Pilot access is read-only. The planner selects an operation and parameters.
-Python validates them and calls one or more of the three GET tools generated
-from [accounts.yaml](playground/tools/accounts.yaml). All responses go through
-the synthesizer.
+
+The `accounts` group uses [accounts.yaml](playground/tools/accounts.yaml).
+Its formatter converts cents to currency amounts. Balance lookups also fetch
+account names and apply optional ID or name filters locally.
 
 **Account data goes to DeepSeek.** The synthesizer receives the current account
 result. Responses can appear in later model prompts and persist in ADK session

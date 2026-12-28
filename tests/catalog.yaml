@@ -1,0 +1,30 @@
+openapi: 3.0.3
+info: {title: Test catalog, version: "1"}
+servers:
+  - url: http://127.0.0.1:8765/api/v1
+paths:
+  /catalog:
+    get:
+      operationId: list_accounts
+      description: List catalog vendor accounts.
+      parameters:
+        - name: name
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          required: true
+          schema: {type: integer, minimum: 1, maximum: 10}
+      responses:
+        "200": {description: Vendors}
+    post:
+      operationId: add_vendor
+      description: Add a vendor.
+      responses:
+        "201": {description: Created}
+  /products:
+    get:
+      operationId: list_products
+      description: List products.
+      responses:
+        "200": {description: Products}

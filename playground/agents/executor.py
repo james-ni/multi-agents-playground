@@ -5,7 +5,8 @@ from google.adk.events import Event, EventActions
 from google.genai import types
 
 from ..specialists import INTERNAL_SPECIALISTS
-from ..tools.accounts import execute_account
+from ..tools.registry import API_GROUPS
+from .tool_selector import execute_api, tool_selector
 
 
 def specialist_request(ctx, agent_name, convert):
@@ -29,8 +30,8 @@ class Executor(BaseAgent):
             )
 
         result = ""
-        if route == "money_pilot":
-            result = await execute_account(plan)
+        if route in API_GROUPS:
+            result = await execute_api(ctx, API_GROUPS[route])
         elif agent:
             try:
                 async for event in agent.run_async(ctx):
@@ -60,4 +61,6 @@ class Executor(BaseAgent):
         )
 
 
-executor = Executor(name="executor", sub_agents=list(INTERNAL_SPECIALISTS.values()))
+executor = Executor(
+    name="executor", sub_agents=[*INTERNAL_SPECIALISTS.values(), tool_selector]
+)
