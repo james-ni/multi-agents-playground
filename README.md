@@ -1,42 +1,80 @@
 # Multi-agent playground
 
-Google ADK runs two agents in sequence. The planner identifies intent, resolves
-follow-ups and saves a validated plan in session state under `plan`. The
-synthesizer uses that plan to answer from general knowledge. The only route
-is `direct_knowledge`. There is no live Wikipedia lookup.
-
-Both agents use LiteLLM's `deepseek/deepseek-flash`. DeepSeek serves
-[V4.1-Flash-1214](https://api-docs.deepseek.com/updates/) through a rolling
-alias, so the underlying version can change. Each question normally makes
-two paid model requests. ADK can include conversation history in both.
+Three Python 3.15 apps use Google ADK and DeepSeek Flash. The playground
+plans each turn, delegates at most one question over A2A, then synthesizes
+the answer. The weather and currency advisers run as separate local services.
 
 ## Run locally
 
-From the repository root, install dependencies with uv and create a local
-credentials file on first setup.
+From the repository root, install the locked dependencies and create the
+credentials file once.
 
 ```sh
 uv sync --locked
 cp -n playground/.env.example playground/.env
 ```
 
-Set `DEEPSEEK_API_KEY` in `playground/.env` or export it in your shell.
-Git ignores the local file.
+Set `DEEPSEEK_API_KEY` in the ignored `playground/.env` file. All three
+processes share this credential. General questions normally use two paid
+model requests. Specialists make additional calls to interpret requests
+and explain tool results.
+
+Run each command in a separate terminal from the repository root.
 
 ```sh
-uv run adk web
+uv run --env-file playground/.env uvicorn weather_adviser.server:app --port 8001
 ```
 
-Open the local URL printed by ADK and select **playground**. Ask both questions
-in the same session. Inspect the planner event and the State tab to see
-`plan` change on each turn. The synthesizer event contains the final answer.
+```sh
+uv run --env-file playground/.env uvicorn currency_adviser.server:app --port 8002
+```
 
-| Question | Expected answer |
+```sh
+uv run adk web --port 8000
+```
+
+Open [ADK Web](http://127.0.0.1:8000) and select **playground** to exercise
+routing. For a terminal session, use `uv run adk run playground` instead.
+
+## Try a conversation
+
+Inspect `plan` and `execution_result` in the State tab. Try these questions
+in order to see how the planner resolves follow-ups and switches routes.
+
+| Question | Expected behaviour |
 | --- | --- |
-| What is the capital city of China? | Beijing |
-| Who is the 46th president of the USA? | Joe Biden |
+| How much is 500 AUD in JPY? | Currency conversion with a dated reference rate |
+| How about USD instead? | Convert the same 500 AUD to USD |
+| Should I bring an umbrella tomorrow in Melbourne, Australia? | Weather advice grounded in a forecast |
+| How about Brisbane? | Preserve the umbrella question and date |
+| What is the capital of China? | Clear the specialist result and answer Beijing directly |
+| What's the weather in Tokyo and how much is 100 AUD in JPY? | Ask which task to do first |
 
-For a terminal session, run `uv run adk run playground`. Type `exit` to quit.
+Stop the currency process and request another conversion. The playground
+should report the outage while weather and general questions still work.
+Restart the currency process and retry in the same session.
+
+## Discovery and data sources
+
+On each turn the playground concurrently fetches the [weather card](http://127.0.0.1:8001/.well-known/agent-card.json)
+and [currency card](http://127.0.0.1:8002/.well-known/agent-card.json).
+It checks each identity and JSON-RPC endpoint against the trusted local
+registration. Missing or invalid cards mark only that specialist unavailable.
+The planner sees the advertised descriptions and skills. The executor sends
+the selected adviser the standalone question and uses its result for synthesis.
+
+To add another specialist, serve a compatible card and JSON-RPC endpoint,
+register its name and base URL in `playground/specialists.py`, and restart
+the playground. Card changes at existing endpoints are picked up next turn.
+These unauthenticated services are intended for local use only.
+
+- **Weather** uses [Open-Meteo geocoding](https://open-meteo.com/en/docs/geocoding-api)
+  and [forecasts](https://open-meteo.com/en/docs) for current conditions and
+  seven days of daily forecasts in local time and metric units.
+- **Currency** sends the currency pair to [Frankfurter](https://frankfurter.dev/)
+  and multiplies the amount locally with Python Decimal. The latest published
+  rate is indicative. Its effective date may precede today, and banks may
+  apply different rates or fees. Historical conversions are out of scope.
 
 ## Test offline
 
@@ -44,11 +82,5 @@ For a terminal session, run `uv run adk run playground`. Type `exit` to quit.
 uv run python -m unittest discover -s tests
 ```
 
-The test runs the ADK workflow with mocked model responses. It checks execution
-order and the plan passed to the synthesizer across two turns without an API key.
-
-## Adding a route
-
-Extend the planner's route schema and instructions, then insert an execution
-step between the two agents in `playground/agent.py`. Pass the result to the
-synthesizer through ADK state.
+Tests mock DeepSeek, Open-Meteo and Frankfurter. A2A integration tests start
+temporary loopback HTTP servers. No credentials or running apps are needed.
