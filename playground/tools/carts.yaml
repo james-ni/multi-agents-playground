@@ -1,0 +1,46 @@
+openapi: 3.0.3
+info: {title: DummyJSON carts, version: "1"}
+servers:
+  - url: https://dummyjson.com
+paths:
+  /carts:
+    get:
+      operationId: list_carts
+      description: List a page of carts.
+      parameters:
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Skip"}
+      responses:
+        "200": {description: Page of carts}
+  /carts/{id}:
+    get:
+      operationId: get_cart
+      description: Get one cart by cart ID.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200": {description: Cart details}
+  /carts/user/{user_id}:
+    get:
+      operationId: get_user_carts
+      description: Get shopping carts belonging to a user by user ID.
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200": {description: User carts}
+components:
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 10, default: 5}
+    Skip:
+      name: skip
+      in: query
+      schema: {type: integer, minimum: 0}

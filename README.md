@@ -2,7 +2,7 @@
 
 Three Python 3.15 apps use Google ADK and DeepSeek Flash. The playground
 plans each turn, selects at most one specialist or API group, then synthesizes
-the answer. The meeting time finder and Money Pilot tools run inside the playground. The weather and
+the answer. The meeting time finder and DummyJSON tools run inside the playground. The weather and
 currency advisers run as separate local services.
 
 ## Run locally
@@ -21,7 +21,7 @@ model requests. Specialists make additional calls to interpret requests
 and explain tool results.
 
 Run each command in a separate terminal from the repository root.
-For meeting times and general questions, only the playground command is needed.
+For meeting times, DummyJSON and general questions, run only the playground.
 
 ```sh
 uv run --env-file playground/.env uvicorn weather_adviser.server:app --port 8001
@@ -85,49 +85,39 @@ and synthesis. General questions still use two.
 
 To add a group, put a trusted OpenAPI YAML file in `playground/tools` with a
 default server URL, descriptive GET operations and unique operation IDs.
-Register an entry in [API_GROUPS](playground/tools/registry.py) and restart
-the playground. For example, a future transactions group could share the
-Money Pilot endpoint setting.
+Register an entry in [API_GROUPS](playground/tools/registry.py) with a
+description, spec path and base URL environment variable, then restart the
+playground. Choose a route name distinct from other groups, specialists,
+`direct_knowledge` and `clarify`. Remote servers require HTTPS. Local HTTP is
+limited to `127.0.0.1` or `localhost` with an explicit port and the `/api/v1`
+base path.
 
-```python
-"transactions": ApiGroup(
-    description="Search personal income, expenses and transaction history.",
-    spec_path=Path(__file__).with_name("transactions.yaml"),
-    url_env="ACCOUNT_API_BASE_URL",
-),
-```
+**All registered GET operations are available to the selector.** Their full JSON
+results go to DeepSeek for synthesis. Only register data safe to share.
 
-Choose a route name distinct from other groups, specialists, `direct_knowledge`
-and `clarify`. Remote servers require HTTPS. Local HTTP is limited to
-`127.0.0.1` or `localhost` with an explicit port and the `/api/v1` base path.
+## DummyJSON products and carts
 
-**All registered GET operations are available to the selector.** By default,
-their full JSON results go to DeepSeek for synthesis. Only register data safe
-to share, or supply a group formatter to limit the returned fields.
+The [products](https://dummyjson.com/docs/products) and
+[carts](https://dummyjson.com/docs/carts) groups use public sample data.
+They need internet access and no additional API key or local service.
+Both default to `https://dummyjson.com`. To use a compatible server, set
+`DUMMYJSON_API_BASE_URL` in `playground/.env`.
 
-## Money Pilot accounts
+Try these requests in the playground. Inspect `plan.route` and `execution_result`
+in ADK Web to see the group switch.
 
-Start Money Pilot separately. The playground uses `http://127.0.0.1:8765/api/v1`
-by default. Set `ACCOUNT_API_BASE_URL` in `playground/.env` to override it.
-Use a separate test database for experiments. The local server has no
-authentication, so keep both apps on loopback.
+| Request | Group | Operation |
+| --- | --- | --- |
+| List three products | `products` | `list_products` |
+| Search for laptops | `products` | `search_products` |
+| Show me product 78 | `products` | `get_product` |
+| List the first two shopping carts | `carts` | `list_carts` |
+| What's in cart 1? | `carts` | `get_cart` |
+| Show the carts for user 33 | `carts` | `get_user_carts` |
 
-Choose **playground** in ADK Web or run `uv run adk run playground`. Try these
-requests individually.
-
-| Request | Behaviour |
-| --- | --- |
-| List my Money Pilot accounts | Show account IDs and opening details |
-| Show account 7 | Look up the numeric ID |
-| Show my account balances | Show the derived amount for each account and currency |
-
-The `accounts` group uses [accounts.yaml](playground/tools/accounts.yaml).
-Its formatter converts cents to currency amounts. Balance lookups also fetch
-account names and apply optional ID or name filters locally.
-
-**Account data goes to DeepSeek.** The synthesizer receives the current account
-result. Responses can appear in later model prompts and persist in ADK session
-history on disk. Use sample accounts when testing.
+List and search requests default to five results and allow up to ten per page.
+Use `skip` to move past earlier results. Product search terms go to DummyJSON,
+so avoid entering sensitive information.
 
 ## Discovery and data sources
 
@@ -157,5 +147,5 @@ These unauthenticated services are intended for local use only.
 uv run python -m unittest discover -s tests
 ```
 
-Tests mock DeepSeek, Money Pilot, Open-Meteo and Frankfurter. A2A integration tests start
+Tests mock DeepSeek, DummyJSON, Open-Meteo and Frankfurter. A2A integration tests start
 temporary loopback HTTP servers. No credentials or running apps are needed.

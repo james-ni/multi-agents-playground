@@ -5,16 +5,8 @@ servers:
 paths:
   /catalog:
     get:
-      operationId: list_accounts
-      description: List catalog vendor accounts.
-      parameters:
-        - name: name
-          in: query
-          schema: {type: string}
-        - name: limit
-          in: query
-          required: true
-          schema: {type: integer, minimum: 1, maximum: 10}
+      operationId: list_vendors
+      description: List catalog vendors.
       responses:
         "200": {description: Vendors}
     post:
@@ -22,9 +14,3 @@ paths:
       description: Add a vendor.
       responses:
         "201": {description: Created}
-  /products:
-    get:
-      operationId: list_products
-      description: List products.
-      responses:
-        "200": {description: Products}

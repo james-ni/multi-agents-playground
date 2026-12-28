@@ -1,0 +1,48 @@
+openapi: 3.0.3
+info: {title: DummyJSON products, version: "1"}
+servers:
+  - url: https://dummyjson.com
+paths:
+  /products:
+    get:
+      operationId: list_products
+      description: List a page of products.
+      parameters:
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Skip"}
+      responses:
+        "200": {description: Page of products}
+  /products/{id}:
+    get:
+      operationId: get_product
+      description: Get one product by product ID.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200": {description: Product details}
+  /products/search:
+    get:
+      operationId: search_products
+      description: Search products by keyword.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: {type: string, minLength: 1}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Skip"}
+      responses:
+        "200": {description: Matching products}
+components:
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 10, default: 5}
+    Skip:
+      name: skip
+      in: query
+      schema: {type: integer, minimum: 0}

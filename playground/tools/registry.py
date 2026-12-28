@@ -1,8 +1,7 @@
 import json
 import os
 import re
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -10,16 +9,12 @@ import jsonschema
 import yaml
 from google.adk.tools.openapi_tool import OpenAPIToolset
 
-from . import accounts
-
 
 @dataclass(frozen=True)
 class ApiGroup:
     description: str
     spec_path: Path
     url_env: str
-    local_filters: dict = field(default_factory=dict)
-    format_result: Callable | None = None
 
     async def load(self):
         spec = yaml.safe_load(self.spec_path.read_text())
@@ -47,7 +42,6 @@ class ApiGroup:
             if schema is None:
                 raise ValueError("Missing operation parameter schema")
             schema["additionalProperties"] = False
-            schema["properties"].update(self.local_filters.get(tool.name, {}))
             tools[tool.name] = tool
             operations[tool.name] = {
                 "description": tool.description,
@@ -60,29 +54,28 @@ class ApiGroup:
             return selection["clarification"]
         operation = selection["operation"]
         params = selection["parameters"]
-        jsonschema.validate(params, operations[operation]["parameters"])
-
-        async def call(name, /, **args):
-            data = await tools[name].run_async(args=args, tool_context=None)
-            if isinstance(data, dict) and "error" in data:
-                raise ValueError("API request failed")
-            return data
-
-        filters = self.local_filters.get(operation, {})
-        data = await call(
-            operation, **{k: v for k, v in params.items() if k not in filters}
-        )
-        if self.format_result:
-            return await self.format_result(operation, params, data, call)
+        schema = operations[operation]["parameters"]
+        jsonschema.validate(params, schema)
+        args = {
+            name: prop["default"]
+            for name, prop in schema["properties"].items()
+            if "default" in prop
+        }
+        data = await tools[operation].run_async(args=args | params, tool_context=None)
+        if isinstance(data, dict) and "error" in data:
+            raise ValueError("API request failed")
         return json.dumps(data, ensure_ascii=False)
 
 
 API_GROUPS = {
-    "accounts": ApiGroup(
-        description="Look up Money Pilot financial accounts, opening details and current balances.",
-        spec_path=Path(__file__).with_name("accounts.yaml"),
-        url_env="ACCOUNT_API_BASE_URL",
-        local_filters=accounts.LOCAL_FILTERS,
-        format_result=accounts.format_result,
+    "products": ApiGroup(
+        description="List or search DummyJSON products and look up product details by ID.",
+        spec_path=Path(__file__).with_name("products.yaml"),
+        url_env="DUMMYJSON_API_BASE_URL",
+    ),
+    "carts": ApiGroup(
+        description="Look up DummyJSON shopping carts, their items and totals by cart or user ID, or list carts.",
+        spec_path=Path(__file__).with_name("carts.yaml"),
+        url_env="DUMMYJSON_API_BASE_URL",
     ),
 }
