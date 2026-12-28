@@ -5,17 +5,22 @@ from google.adk.agents import LlmAgent
 from google.adk.models.lite_llm import LiteLlm
 from pydantic import BaseModel
 
-from ..specialists import SPECIALIST_ENDPOINTS, discover
+from ..specialists import INTERNAL_SPECIALISTS, SPECIALIST_ENDPOINTS, discover
 
 
 class Plan(BaseModel):
     intent: str
-    route: Literal["direct_knowledge", "clarify", *SPECIALIST_ENDPOINTS]
+    route: Literal[
+        "direct_knowledge", "clarify", *INTERNAL_SPECIALISTS, *SPECIALIST_ENDPOINTS
+    ]
     question: str
 
 
 def instructions(ctx):
-    capabilities = {}
+    capabilities = {
+        name: {"description": agent.description}
+        for name, agent in INTERNAL_SPECIALISTS.items()
+    }
     for name, card in ctx.state["temp:cards"].items():
         capabilities[name] = (
             {

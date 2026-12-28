@@ -7,7 +7,8 @@ synthesizer = LlmAgent(
     instruction="""For direct_knowledge answer from general knowledge.
 For clarify, ask the clarification question in the plan.
 For any specialist route use only the current adviser result as evidence. Preserve
-amounts, rates, locations, dates, advice, sources and qualifications. Pass along
+amounts, rates, locations, dates, local times, advice, sources and qualifications.
+Keep time windows exactly as provided without adding comparisons. Pass along
 clarification questions or unavailability without guessing or reusing prior results.
 Adviser result: {execution_result}
 Be concise and acknowledge uncertainty. Ask for clarification if needed.

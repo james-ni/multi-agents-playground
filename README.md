@@ -1,8 +1,9 @@
 # Multi-agent playground
 
 Three Python 3.15 apps use Google ADK and DeepSeek Flash. The playground
-plans each turn, delegates at most one question over A2A, then synthesizes
-the answer. The weather and currency advisers run as separate local services.
+plans each turn, selects at most one specialist, then synthesizes
+the answer. The meeting time finder runs inside the playground. The weather and
+currency advisers run as separate local services.
 
 ## Run locally
 
@@ -20,6 +21,7 @@ model requests. Specialists make additional calls to interpret requests
 and explain tool results.
 
 Run each command in a separate terminal from the repository root.
+For meeting times and general questions, only the playground command is needed.
 
 ```sh
 uv run --env-file playground/.env uvicorn weather_adviser.server:app --port 8001
@@ -43,6 +45,8 @@ in order to see how the planner resolves follow-ups and switches routes.
 
 | Question | Expected behaviour |
 | --- | --- |
+| When can Melbourne and Singapore meet tomorrow? | Internal agent computes overlapping weekday hours |
+| How about Tokyo instead of Singapore? | Keep Melbourne and the date, replacing Singapore |
 | How much is 500 AUD in JPY? | Currency conversion with a dated reference rate |
 | How about USD instead? | Convert the same 500 AUD to USD |
 | Should I bring an umbrella tomorrow in Melbourne, Australia? | Weather advice grounded in a forecast |
@@ -54,6 +58,18 @@ Stop the currency process and request another conversion. The playground
 should report the outage while weather and general questions still work.
 Restart the currency process and retry in the same session.
 
+## Internal delegation
+
+The planner reads the meeting agent’s description from `INTERNAL_SPECIALISTS`.
+The executor runs the ADK child with the current plan in shared session state.
+Inspect the `find_meeting_time` tool call and response in ADK Web. This route
+needs DeepSeek but has no A2A dependency or additional server.
+
+Python’s `zoneinfo` calculates the overlap of 09:00–17:00 Monday to Friday in
+both cities. Dates use the first city's calendar. Without a date, the search
+covers today and the next six days, skipping elapsed time. The result shows
+both local dates and times. Public holidays, calendars and bookings are excluded.
+
 ## Discovery and data sources
 
 On each turn the playground concurrently fetches the [weather card](http://127.0.0.1:8001/.well-known/agent-card.json)
@@ -63,7 +79,7 @@ registration. Missing or invalid cards mark only that specialist unavailable.
 The planner sees the advertised descriptions and skills. The executor sends
 the selected adviser the standalone question and uses its result for synthesis.
 
-To add another specialist, serve a compatible card and JSON-RPC endpoint,
+To add another remote specialist, serve a compatible card and JSON-RPC endpoint,
 register its name and base URL in `playground/specialists.py`, and restart
 the playground. Card changes at existing endpoints are picked up next turn.
 These unauthenticated services are intended for local use only.
